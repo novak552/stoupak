@@ -745,6 +745,7 @@ dialog::backdrop{background:#141310b8}
 dialog>.head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
 dialog .stack{display:flex;flex-direction:column;gap:16px}
 .fld{display:grid;grid-template-columns:1fr 130px;gap:12px;align-items:center}.fld .small{display:block}
+summary{min-height:44px;padding:10px 0;font-weight:600;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,monospace;background:var(--soft);padding:10px;border-radius:8px;margin:0 0 8px}
 .box{background:var(--soft);border-radius:10px;padding:12px 14px}
 .sum{display:grid;grid-template-columns:repeat(3,1fr);gap:12px 14px}.sum b{display:block;font:700 26px/1 "Barlow Condensed",sans-serif}.sum span{font-size:14px;color:var(--mut)}
 #toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:var(--sink);color:#fff;padding:10px 16px;border-radius:8px;z-index:3000;max-width:calc(100vw - 32px);opacity:0;pointer-events:none;transition:opacity .2s}
@@ -846,11 +847,12 @@ dialog .stack{display:flex;flex-direction:column;gap:16px}
 
 <dialog id="dDev"><div class="head"><h2>Trenažér</h2><button data-x>Zavřít</button></div><div class="stack">
  <p id="noBt" class="box err" hidden></p>
- <div class="group"><p id="trState">Trenažér zapni do zásuvky a roztoč pedály. Zavři Zwift, Tacx Training i další aplikace – trenažér zvládne jen jedno Bluetooth spojení.</p>
+ <div class="group"><p id="trState">Trenažér zapni do zásuvky a roztoč pedály. Zavři Zwift, Tacx Training i další aplikace – trenažér zvládne jen jedno Bluetooth spojení. V seznamu pak hledej název začínající Tacx.</p>
   <div class="row"><button class="main" id="cT">Připojit Tacx</button><button id="cAll" class="link">Nevidím ho v seznamu</button><button class="main" id="cGo" hidden>Spustit jízdu</button><button id="cOff" hidden>Odpojit</button></div></div>
  <div class="group box" id="testBox" hidden><b>Zkouška odporu</b><p class="small">Šlap a zkus přepnout sklon. Odpor se musí citelně změnit.</p><div class="row"><button data-g="0">0 %</button><button data-g="3">3 %</button><button data-g="6">6 %</button><button data-g="10">10 %</button></div><p class="small" id="ack"></p></div>
  <div class="group"><h3>Hrudní pás nebo hodinky</h3><p class="small mut" id="hrState">Volitelné. Funguje každý snímač tepu s Bluetooth.</p><div class="row"><button id="cH">Připojit tep</button></div></div>
  <div class="group"><h3>Bez trenažéru</h3><p class="small mut">Vyzkoušej si aplikaci nanečisto. Výkon nastavíš posuvníkem.</p><div class="row"><button id="cD">Zapnout simulaci</button></div></div>
+ <details><summary>Diagnostika připojení</summary><pre id="diag"></pre><button id="dCopy">Zkopírovat</button></details>
 </div></dialog>
 
 <dialog id="dSet"><div class="head"><h2>Nastavení</h2><button data-x>Zavřít</button></div><div class="stack">
@@ -1094,13 +1096,23 @@ matchMedia('(prefers-color-scheme:dark)').addEventListener('change',draw);
 for(const z of[0,1])$('z'+z).onclick=()=>{zoom=z;for(const y of[0,1]){$('z'+y).setAttribute('aria-pressed',y===z);$('z'+y).classList.toggle('main',y===z)}draw()};$('z0').classList.add('main');
 
 /* ---------- Bluetooth: trenažér ---------- */
-const FT=0x1826,FEC='6e40fec1-b5a3-f393-e0a9-e50e24dcca9e',FEC_RX='6e40fec2-b5a3-f393-e0a9-e50e24dcca9e',FEC_TX='6e40fec3-b5a3-f393-e0a9-e50e24dcca9e';
+const VER='3 (29. 12. 2026)',u16=x=>'0000'+x+'-0000-1000-8000-00805f9b34fb'; // Bluefy bere jen celé identifikátory
+const FT=u16('1826'),IBD=u16('2ad2'),FCP=u16('2ad9'),HRS=u16('180d'),HRM=u16('2a37'),FEC='6e40fec1-b5a3-f393-e0a9-e50e24dcca9e',FEC_RX='6e40fec2-b5a3-f393-e0a9-e50e24dcca9e',FEC_TX='6e40fec3-b5a3-f393-e0a9-e50e24dcca9e';
 const T={dev:null,proto:null,ctl:null,st:'off',P:null,V:null,C:null,H:null,last:-1e9,sent:null,sentAt:0,ack:null,man:true,waits:{}};
 const H={dev:null,v:null,last:-1e9,man:true};
+const blog=[];const errText=e=>typeof e==='string'?e:e&&(e.message||e.name)||(()=>{try{return JSON.stringify(e)}catch{return String(e)}})()||'bez popisu';
+const note=m=>{blog.push(new Date().toLocaleTimeString('cs-CZ')+' '+m);if(blog.length>80)blog.shift();$('diag').textContent=diagText()};
+const diagText=()=>`Stoupák ${VER}\n${navigator.userAgent}\nBluetooth: ${navigator.bluetooth?'ano':'ne'}, ovládání: ${CFG.proto}\n${blog.join('\n')}`;
+const within=(p,ms,what)=>{let t;return Promise.race([p,new Promise((_,no)=>t=setTimeout(()=>no(new Error('bez odpovědi')),ms))]).finally(()=>clearTimeout(t))};
+const step=async(what,f,ms=9000)=>{try{const x=await within(Promise.resolve().then(f),ms,what);note(what+': OK');return x}catch(e){note(what+': '+errText(e));throw e}};
+const listen=(c,f)=>c.addEventListener('characteristicvaluechanged',e=>{const v=e?.target?.value||c.value;if(v)f(v.getUint8?v:new DataView(v.buffer||v))});
+const APPLE=/iPhone|iPad/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
 let chain=Promise.resolve();
 const gatt=f=>chain=chain.catch(()=>{}).then(()=>Promise.race([f(),sleep(4000).then(()=>{throw new Error('Trenažér neodpověděl včas.')})]));
-const wr=(c,b)=>c.properties.write?(c.writeValueWithResponse?c.writeValueWithResponse(b):c.writeValue(b)):(c.writeValueWithoutResponse?c.writeValueWithoutResponse(b):c.writeValue(b));
-function setSt(s,msg){T.st=s;$('dot').className='dot '+(s==='on'?'on':s==='off'?'off':'wait');$('trLabel').textContent=s==='on'?(T.proto==='demo'?'Simulace':'Připojeno'):s==='off'?'Trenažér':'Připojuji…';
+async function wr(c,b){ // některé prohlížeče umí jen writeValue
+ const q=c.properties||{},m=(q.write?['writeValueWithResponse','writeValue']:['writeValueWithoutResponse','writeValue']).filter(k=>typeof c[k]==='function');let err;
+ if(c._m)return c[c._m](b);for(const k of m)try{await c[k](b);c._m=k;note('zápis přes '+k+': OK');return}catch(e){err=e;note('zápis přes '+k+': '+errText(e))}throw err||new Error('Zápis není dostupný')}
+function setSt(s,msg){if(msg)note('stav: '+msg);T.st=s;$('dot').className='dot '+(s==='on'?'on':s==='off'?'off':'wait');$('trLabel').textContent=s==='on'?(T.proto==='demo'?'Simulace':'Připojeno'):s==='off'?'Trenažér':'Připojuji…';
  if(msg)$('trState').textContent=msg;$('cT').hidden=s!=='off';$('cAll').hidden=s!=='off';$('cOff').hidden=s==='off';goUi();$('testBox').hidden=!(s==='on'&&T.proto!=='demo'&&mode==='plan');$('cD').hidden=T.proto==='demo'&&s==='on';$('demoRow').hidden=T.proto!=='demo'}
 function goUi(){$('cGo').hidden=!(T.st==='on'&&rt&&mode==='plan')}
 function indoorBike(dv){ // FTMS 0x2AD2
@@ -1120,33 +1132,38 @@ const fecPack=c=>{const m=new Uint8Array(13);m.set([0xA4,9,0x4F,5]);m.set(c,4);m
 function cp(bytes){ // řídicí bod FTMS, čeká na potvrzení
  return gatt(async()=>{const op=bytes[0],w=new Promise(r=>T.waits[op]=r);await wr(T.ctl,bytes);const c=await Promise.race([w,sleep(2500).then(()=>null)]);delete T.waits[op];return c})}
 async function setupFtms(sv){
- const s=await sv.getPrimaryService(FT),d=await s.getCharacteristic(0x2AD2);T.ctl=await s.getCharacteristic(0x2AD9);
- d.addEventListener('characteristicvaluechanged',e=>indoorBike(e.target.value));T.ctl.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;if(v.byteLength>=3&&v.getUint8(0)===0x80)T.waits[v.getUint8(1)]?.(v.getUint8(2))});
- await d.startNotifications();await T.ctl.startNotifications();
+ const s=await step('služba FTMS',()=>sv.getPrimaryService(FT)),d=await step('data FTMS',()=>s.getCharacteristic(IBD));T.ctl=await step('řízení FTMS',()=>s.getCharacteristic(FCP));
+ listen(d,indoorBike);listen(T.ctl,v=>{if(v.byteLength>=3&&v.getUint8(0)===0x80)T.waits[v.getUint8(1)]?.(v.getUint8(2))});
+ await step('odběr dat',()=>d.startNotifications());await step('odběr potvrzení',()=>T.ctl.startNotifications());
  const r=await cp(new Uint8Array([0]));if(r!==1&&r!==null)throw new Error('Trenažér odmítl ovládání.');await cp(new Uint8Array([7]));T.proto='ftms';
 }
 async function setupFec(sv){
- const s=await sv.getPrimaryService(FEC),d=await s.getCharacteristic(FEC_RX);T.ctl=await s.getCharacteristic(FEC_TX);
- d.addEventListener('characteristicvaluechanged',e=>fecMsg(e.target.value));await d.startNotifications();T.proto='fec';
+ const s=await step('služba Tacx FE-C',()=>sv.getPrimaryService(FEC)),d=await step('data FE-C',()=>s.getCharacteristic(FEC_RX));T.ctl=await step('řízení FE-C',()=>s.getCharacteristic(FEC_TX));
+ listen(d,fecMsg);await step('odběr dat',()=>d.startNotifications());T.proto='fec';
  const w=Math.round(CFG.w*100),k=Math.round(CFG.bike/.05);
  await gatt(()=>wr(T.ctl,fecPack([0x37,w&255,w>>8,255,(k&15)<<4|15,k>>4,70,0]))).catch(()=>{});
 }
 async function openTrainer(){
- const sv=await T.dev.gatt.connect(),order=CFG.proto==='fec'?[setupFec]:CFG.proto==='ftms'?[setupFtms]:[setupFtms,setupFec];let err;
+ const sv=await step('spojení',()=>T.dev.gatt.connect(),20000),order=CFG.proto==='fec'?[setupFec]:CFG.proto==='ftms'?[setupFtms]:/vortex|flow|bushido|genius|satori/i.test(T.dev.name||'')?[setupFec,setupFtms]:[setupFtms,setupFec];let err;
  for(const f of order)try{await f(sv);err=null;break}catch(e){err=e}
  if(err)throw err;T.sent=null;setSt('on',`${T.dev.name||'Trenažér'} je připojený (${T.proto==='ftms'?'FTMS':'Tacx FE-C'}).`);
 }
-const OPT={optionalServices:[FT,FEC,0x1818,0x180A]};
-async function connect(all){
- if(!navigator.bluetooth)return;
- let d;
- try{d=await navigator.bluetooth.requestDevice(all?{acceptAllDevices:true,...OPT}:{filters:[{services:[FT]},{services:[FEC]},{namePrefix:'Tacx'},{namePrefix:'TACX'},{namePrefix:'Vortex'}],...OPT})}
- catch(e){return setSt('off',/adapter|turned off|globally/i.test(e.message)?'Bluetooth je vypnuté nebo ho prohlížeč nesmí používat. Zapni ho v systému a zkus to znovu.':e.name==='NotFoundError'?'':'Výběr zařízení se nepovedl: '+e.message)}
- T.dev=d;T.man=false;d.removeEventListener('gattserverdisconnected',lost);d.addEventListener('gattserverdisconnected',lost);setSt('wait','Připojuji…');
- for(let i=0;i<3;i++)try{await openTrainer();return toast('Trenažér je připojený.')}
- catch(e){const noSvc=e.name==='NotFoundError'||/no services|not found/i.test(e.message);if(!noSvc&&i<2){await sleep(1200);continue}
+const OPT={optionalServices:[FT,FEC]},ALL={acceptAllDevices:true,...OPT},FIL={filters:[{services:[FT]},{services:[FEC]},{namePrefix:'Tacx'},{namePrefix:'Vortex'}],...OPT};
+/* Bluefy umí odmítnout požadavek hned, bez zobrazení seznamu. Pak se zkusí další zápis; pomalé odmítnutí je zavřený seznam. */
+async function pick(tries){
+ let first;for(const o of tries){const t=performance.now();
+  try{const d=await navigator.bluetooth.requestDevice(o);note('vybráno: '+(d.name||'bez názvu'));return d}
+  catch(e){const m=errText(e),q=performance.now()-t;note(`výběr (${o.acceptAllDevices?'vše':'filtr'}) po ${Math.round(q)} ms: ${m}`);first??=m;if(q>900||/cancel|no devices? (found|selected)|chooser/i.test(m))throw{cancel:true,m}}}
+ throw{m:first}}
+async function connect(other){
+ if(!navigator.bluetooth)return;let d;const useAll=APPLE?!other:other;
+ try{d=await pick(useAll?[ALL,FIL,{acceptAllDevices:true}]:[FIL,{filters:[{namePrefix:'Tacx'}],...OPT},ALL])}
+ catch(e){return setSt('off',/adapter|turned off|powered|globally|unauthori|permission/i.test(e.m)?'Bluetooth je vypnuté nebo ho prohlížeč nesmí používat. '+(APPLE?'V Nastavení iPhonu otevři Soukromí a zabezpečení → Bluetooth a povol Bluefy.':'Zapni ho v systému a zkus to znovu.'):e.cancel?'Nic nebylo vybráno. Roztoč pedály, počkej pár vteřin a zkus to znovu.':'Seznam zařízení se neotevřel. Hlášení prohlížeče: '+e.m)}
+ T.dev=d;T.man=false;try{d.removeEventListener('gattserverdisconnected',lost)}catch{}try{d.addEventListener('gattserverdisconnected',lost)}catch{}setSt('wait','Připojuji…');
+ for(let i=0;i<3;i++)try{T.man=true;await openTrainer();T.man=false;return toast('Trenažér je připojený.')}
+ catch(e){const m=errText(e),noSvc=/no services|not found|bez odpovědi|unknown service|not allowed|no such/i.test(m)||e?.name==='NotFoundError';if(i<(noSvc?1:2)){await sleep(1200);continue}
   T.man=true;try{d.gatt.disconnect()}catch{}T.proto=null;
-  return setSt('off',noSvc?`${d.name||'Zařízení'} nenabízí ovládání odporu. Otevři aplikaci Tacx Training, aktualizuj v ní firmware trenažéru, zavři ji a zkus to znovu.`:'Připojení se nepovedlo. Zavři ostatní aplikace, vypni a zapni trenažér a zkus to znovu. ('+(e.message||e)+')')}
+  return setSt('off',noSvc?`${d.name||'Zařízení'} se spojilo, ale nenabídlo ovládání odporu. Zkus druhé tlačítko „${$('cAll').textContent}“. Když nepomůže, aktualizuj firmware trenažéru v aplikaci Tacx Training a pak ji zavři.`:'Připojení se nepovedlo: '+m+'. Zavři ostatní aplikace, vypni a zapni trenažér a zkus to znovu.')}
 }
 let recon=false;
 async function lost(){
@@ -1154,6 +1171,7 @@ async function lost(){
  for(let i=0;i<40&&!T.man;i++){await sleep(Math.min(8000,800*2**Math.min(i,4)));if(T.man)break;try{await openTrainer();toast('Trenažér je zpět.');recon=false;return}catch{}}
  recon=false;if(!T.man){T.man=true;T.proto=null;setSt('off','Spojení se nepodařilo obnovit. Připoj trenažér znovu.')}
 }
+if(APPLE)$('cAll').textContent='Zkusit jiný způsob';$('diag').textContent=diagText();$('dCopy').onclick=()=>navigator.clipboard.writeText(diagText()).then(()=>toast('Diagnostika je ve schránce.'),()=>toast('Kopírování prohlížeč nepovolil. Pošli snímek obrazovky.'));
 $('cT').onclick=()=>connect(false);$('cAll').onclick=()=>connect(true);
 $('cOff').onclick=()=>{T.man=true;try{T.dev?.gatt.disconnect()}catch{}T.proto=null;T.P=T.V=T.C=null;setSt('off','Trenažér je odpojený.')};
 $('cD').onclick=()=>{T.man=true;try{T.dev?.gatt.disconnect()}catch{}T.proto='demo';const go=wantStart;setSt('on','Běží simulace. Výkon nastavíš posuvníkem během jízdy.');$('dDev').close();if(go)startRide()};
@@ -1170,8 +1188,8 @@ async function sendGrade(g){
 }
 document.querySelectorAll('[data-g]').forEach(b=>b.onclick=async()=>{$('ack').textContent='Posílám…';await sendGrade(+b.dataset.g);$('ack').textContent=T.ack?`Trenažér přijal sklon ${b.dataset.g} %.`:'Trenažér sklon nepřijal. V Nastavení zkus jiné ovládání a připoj ho znovu.'});
 /* tep */
-async function openHr(){const s=await(await H.dev.gatt.connect()).getPrimaryService(0x180D),c=await s.getCharacteristic(0x2A37);c.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;H.v=v.getUint8(0)&1?v.getUint16(1,true):v.getUint8(1);H.last=performance.now()});await c.startNotifications();$('hrState').textContent=(H.dev.name||'Snímač tepu')+' je připojený.'}
-$('cH').onclick=async()=>{if(!navigator.bluetooth)return;try{const d=await navigator.bluetooth.requestDevice({filters:[{services:[0x180D]}]});if(H.dev)H.dev.ongattserverdisconnected=null;H.dev=d;d.ongattserverdisconnected=async()=>{H.v=null;$('hrState').textContent='Tep vypadl, obnovuji…';for(let i=0;i<30&&H.dev===d;i++){await sleep(4000);try{await openHr();return}catch{}}$('hrState').textContent='Tep se nepodařilo obnovit.'};await openHr()}catch(e){if(e.name!=='NotFoundError')$('hrState').textContent='Snímač se nepodařilo připojit.'}};
+async function openHr(){const s=await(await step('spojení s tepem',()=>H.dev.gatt.connect(),20000)).getPrimaryService(HRS),c=await s.getCharacteristic(HRM);listen(c,v=>{H.v=v.getUint8(0)&1?v.getUint16(1,true):v.getUint8(1);H.last=performance.now()});await c.startNotifications();$('hrState').textContent=(H.dev.name||'Snímač tepu')+' je připojený.'}
+$('cH').onclick=async()=>{if(!navigator.bluetooth)return;try{const f={filters:[{services:[HRS]}],optionalServices:[HRS]},l={acceptAllDevices:true,optionalServices:[HRS]},d=await pick(APPLE?[l,f]:[f,l]);if(H.dev)H.dev.ongattserverdisconnected=null;H.dev=d;d.ongattserverdisconnected=async()=>{H.v=null;$('hrState').textContent='Tep vypadl, obnovuji…';for(let i=0;i<30&&H.dev===d;i++){await sleep(4000);try{await openHr();return}catch{}}$('hrState').textContent='Tep se nepodařilo obnovit.'};await openHr()}catch(e){if(!e?.cancel)$('hrState').textContent='Snímač se nepodařilo připojit: '+(e?.m||errText(e))}};
 if(!navigator.bluetooth){const n=$('noBt');n.hidden=false;$('cT').disabled=$('cAll').disabled=$('cH').disabled=true;
  n.textContent=!isSecureContext?'Prohlížeč pustí Bluetooth jen na zabezpečené adrese (https). Otevři aplikaci přes https, nebo jako soubor v Chromu na počítači.':/iPhone|iPad/.test(navigator.userAgent)||navigator.maxTouchPoints>1&&navigator.platform==='MacIntel'?'Safari ani Chrome na iPhonu Bluetooth webům nepovolí. Otevři aplikaci v bezplatném prohlížeči Bluefy.':'Tenhle prohlížeč neumí Bluetooth. Otevři aplikaci v Chromu nebo Edgi.'}
 
@@ -1276,7 +1294,7 @@ const fname=(r,x)=>`${r.demo?'simulace-':''}${iso(r.s[0][0]).slice(0,10)}-${slug
 $('xFit').onclick=()=>dl(fit(endRide),fname(endRide,'fit'),'application/octet-stream');
 $('xTcx').onclick=()=>dl(tcx(endRide),fname(endRide,'tcx'),'application/vnd.garmin.tcx+xml');
 $('xGpx').onclick=()=>dl(gpx(endRide),fname(endRide,'gpx'),'application/gpx+xml');
-const IOS=/iPhone|iPad/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;$('xCopy').hidden=!IOS;
+$('xCopy').hidden=!APPLE;
 $('xCopy').onclick=()=>navigator.clipboard.writeText(tcx(endRide)).then(()=>toast('TCX je ve schránce. Vlož ho do textového souboru s koncovkou .tcx.',6000),()=>toast('Kopírování prohlížeč nepovolil.'));
 $('xShare').onclick=()=>navigator.share({files:[new File([fit(endRide)],fname(endRide,'fit'),{type:'application/octet-stream'})],title:endRide.name}).catch(()=>{});
 
